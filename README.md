@@ -1,17 +1,69 @@
 # SeedUndo
 
-**Undo a committed seed batch without writing a reverse seed script.**
+**Undo committed database seed batches without writing reverse seed scripts.**
 
-SeedUndo is a small, insert-only utility for SQLAlchemy development and test
-databases. Give a seed batch a name, insert records through SeedUndo, then
-preview or undo that batch in a later process. Other batches and existing
-application data are not intentionally targeted.
+[![CI](https://github.com/KD30062000/seedundo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KD30062000/seedundo/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/seedundo)](https://pypi.org/project/seedundo/)
+[![Python](https://img.shields.io/pypi/pyversions/seedundo)](https://pypi.org/project/seedundo/)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Status](https://img.shields.io/badge/status-alpha-orange.svg)](https://github.com/KD30062000/seedundo/releases)
 
-**Alpha v0.2.0 · Python 3.10+ · SQLAlchemy 2.x · SQLite and PostgreSQL · MIT**
+SeedUndo is an insert-only utility for **SQLAlchemy development and test databases**.
+It tracks rows inserted through named seed batches, then previews or undoes a selected
+batch even after the original transaction has committed. Existing application data
+and other batches are not intentionally targeted.
 
-> Development/test databases only. SeedUndo performs real DELETE statements,
-> including rolled-back trial deletes during previews. It is not a production
-> recovery tool or a substitute for backups.
+**SQLite and PostgreSQL · Python 3.10+ · SQLAlchemy 2.x · Python API and CLI**
+
+> [!WARNING]
+> Alpha software for disposable development/test databases only. SeedUndo performs
+> real DELETE statements, including rolled-back trial deletes during previews.
+> It is not a production recovery tool or a substitute for backups.
+
+## Quickstart
+
+Install from [PyPI](https://pypi.org/project/seedundo/):
+
+```bash
+python -m pip install seedundo
+```
+
+Try SeedUndo in an isolated, in-memory SQLite database. The existing customer
+is inserted before the seed batch and remains after undo.
+
+```python
+from sqlalchemy import create_engine, MetaData, Table, Column, Integer, String, select
+from seedundo import SeedSession, SeedManager
+
+engine = create_engine("sqlite://")
+metadata = MetaData()
+customers = Table("customers", metadata, Column("id", Integer, primary_key=True),
+                  Column("name", String, nullable=False))
+metadata.create_all(engine)
+with engine.begin() as conn:
+    conn.execute(customers.insert().values(name="Existing customer"))
+
+with SeedSession(engine, name="demo") as seed:
+    seed.insert(customers, name="Demo customer")  # committed at block exit
+
+manager = SeedManager(engine)
+print(manager.undo("demo").status)                 # ready (preview)
+print(manager.undo("demo", dry_run=False).status)  # undone
+with engine.connect() as conn:
+    print(conn.execute(select(customers.c.name)).scalars().all())
+```
+
+Expected output:
+
+```text
+ready
+undone
+['Existing customer']
+```
+
+Use a file-backed SQLite database or PostgreSQL to persist batches across
+processes. Only inserts made through `SeedSession.insert()` are tracked;
+ordinary ORM writes, raw SQL, updates and upserts are not captured.
 
 ## Why SeedUndo?
 
@@ -28,23 +80,22 @@ unsafe operations rather than forcing deletion.
 - Reverse-insertion-order cleanup, atomic transactions, conflict checks
 - Python API and CLI
 
-## Install
+## Installation options
 
-After the package is published on PyPI:
+The default install includes SQLAlchemy and SQLite support. For PostgreSQL
+support, including the psycopg driver:
 
 ```bash
-python -m pip install seedundo
-# PostgreSQL support (includes psycopg):
 python -m pip install "seedundo[postgres]"
 ```
 
-From an unpacked source checkout instead:
+From an unpacked source checkout:
 
 ```bash
 python -m pip install -e ".[postgres]"
 ```
 
-## Quickstart
+## Persistent batches with foreign-key dependencies
 
 Save this as `example.py` and run it once in a disposable directory.
 
